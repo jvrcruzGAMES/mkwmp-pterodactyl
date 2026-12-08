@@ -1,0 +1,116 @@
+name: Release Nightly Egg
+
+on:
+  workflow_dispatch:
+    inputs:
+      mkwmp_version:
+        description: 'Upstream InfinityMP/mkwmp release tag to default in the egg (e.g. v1.9.1), or "latest"'
+        required: false
+        default: 'latest'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-egg:
+    name: Prepare and publish Pterodactyl egg
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify upstream mkwmp release
+        id: upstream
+        env:
+          INPUT_VERSION: ${{ inputs.mkwmp_version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$INPUT_VERSION" ] || [ "$INPUT_VERSION" = "latest" ]; then
+            API_URL="https://api.github.com/repos/InfinityMP/mkwmp/releases/latest"
+          else
+            API_URL="https://api.github.com/repos/InfinityMP/mkwmp/releases/tags/${INPUT_VERSION}"
+          fi
+
+          RELEASE_JSON=$(curl -fsSL -H "Accept: application/vnd.github+json" "$API_URL")
+          TAG_NAME=$(echo "$RELEASE_JSON" | jq -r '.tag_name')
+          SERVER_ZIP=$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name | test("^mkwmp-server-.*\\.zip$")) | .name' | head -n 1)
+
+          if [ -z "$SERVER_ZIP" ] || [ "$SERVER_ZIP" = "null" ]; then
+            echo "Error: No mkwmp-server-*.zip asset found in InfinityMP/mkwmp release ${TAG_NAME}" >&2
+            exit 1
+          fi
+
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "asset=${SERVER_ZIP}" >> "$GITHUB_OUTPUT"
+          echo "Verified upstream release ${TAG_NAME} (${SERVER_ZIP})."
+
+      - name: Prepare and validate egg-mkwmp.json
+        env:
+          INPUT_VERSION: ${{ inputs.mkwmp_version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          EXPORTED_AT=$(date -u +"%Y-%m-%dT%H:%M:%S+00:00")
+          TARGET_VERSION="${INPUT_VERSION:-latest}"
+
+          jq \
+            --arg exported_at "$EXPORTED_AT" \
+            --arg version "$TARGET_VERSION" \
+            '
+            .exported_at = $exported_at
+            | .variables |= map(
+                if .env_variable == "MKWMP_VERSION" then
+                  .default_value = $version
+                else
+                  .
+                end
+              )
+            ' egg-mkwmp.json > dist/egg-mkwmp.json
+
+          jq -e '.meta.version == "PTDL_v2" and (.docker_images | length > 0) and (.scripts.installation.script | length > 0)' dist/egg-mkwmp.json > /dev/null
+          echo "Prepared and validated dist/egg-mkwmp.json (MKWMP_VERSION=${TARGET_VERSION})."
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: egg-mkwmp
+          path: dist/egg-mkwmp.json
+
+      - name: Publish egg to nightly release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM_TAG: ${{ steps.upstream.outputs.tag }}
+          UPSTREAM_ASSET: ${{ steps.upstream.outputs.asset }}
+          INPUT_VERSION: ${{ inputs.mkwmp_version }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f nightly "${GITHUB_SHA}"
+          git push -f origin nightly
+
+          NOTES=$(cat <<EOF
+          Automated nightly build of the MKWMP Pterodactyl Egg.
+
+          - **Upstream server:** [InfinityMP/mkwmp](https://github.com/InfinityMP/mkwmp/releases/tag/${UPSTREAM_TAG}) (\`${UPSTREAM_ASSET}\`)
+          - **Default egg \`MKWMP_VERSION\`:** \`${INPUT_VERSION:-latest}\`
+          - **Runtime image:** \`ghcr.io/pterodactyl/yolks:debian\` (no custom container required; upstream ships a standalone Linux \`server\` binary)
+          - **Built at:** $(date -u +"%Y-%m-%d %H:%M:%S UTC")
+          EOF
+          )
+
+          if gh release view nightly >/dev/null 2>&1; then
+            gh release upload nightly dist/egg-mkwmp.json --clobber
+            gh release edit nightly \
+              --tag nightly \
+              --title "Nightly" \
+              --prerelease \
+              --notes "$NOTES"
+          else
+            gh release create nightly dist/egg-mkwmp.json \
+              --prerelease \
+              --title "Nightly" \
+              --notes "$NOTES"
+          fi

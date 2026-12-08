@@ -1,0 +1,83 @@
+{
+    "_comment": "DO NOT EDIT: FILE GENERATED AUTOMATICALLY BY PTERODACTYL PANEL - PTERODACTYL.IO",
+    "meta": {
+        "version": "PTDL_v2",
+        "update_url": null
+    },
+    "exported_at": "2026-12-08T00:00:00+00:00",
+    "name": "MKWMP Server",
+    "author": "https://github.com/InfinityMP/mkwmp",
+    "description": "Dedicated server for MKWMP (Mario Kart World online multiplayer mod for mkw-recomp). Runs both the seat API and the game lobby in one process.",
+    "features": null,
+    "docker_images": {
+        "Debian (Yolks)": "ghcr.io/pterodactyl/yolks:debian"
+    },
+    "file_denylist": [],
+    "startup": "./server host --public-ip \"${PUBLIC_IP:-{{SERVER_IP}}}\" --name \"{{SERVER_NAME}}\" --capacity {{CAPACITY}} --turn-port {{TURN_PORT}} --seat-bind 0.0.0.0:{{SERVER_PORT}} --data /home/container/mkwmp-data",
+    "stop": "^C",
+    "config": {
+        "files": "{}",
+        "startup": "{\r\n    \"done\": \"running; stop with Ctrl-C\"\r\n}",
+        "logs": "{}",
+        "stop": "^C"
+    },
+    "scripts": {
+        "installation": {
+            "script": "#!/bin/bash\nset -euo pipefail\n\nif ! command -v curl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1 || ! command -v unzip >/dev/null 2>&1; then\n    apt-get update\n    apt-get install -y --no-install-recommends curl jq unzip ca-certificates\nfi\n\nmkdir -p /mnt/server\ncd /tmp\n\nVERSION=\"${MKWMP_VERSION:-latest}\"\nif [ \"$VERSION\" = \"latest\" ] || [ -z \"$VERSION\" ]; then\n    RELEASE_URL=\"https://api.github.com/repos/InfinityMP/mkwmp/releases/latest\"\nelse\n    RELEASE_URL=\"https://api.github.com/repos/InfinityMP/mkwmp/releases/tags/${VERSION}\"\nfi\n\necho \"Fetching release metadata from ${RELEASE_URL}...\"\nRELEASE_JSON=$(curl -fsSL -H \"Accept: application/vnd.github+json\" \"$RELEASE_URL\")\n\nTAG_NAME=$(echo \"$RELEASE_JSON\" | jq -r '.tag_name')\nSERVER_ZIP_URL=$(echo \"$RELEASE_JSON\" | jq -r '.assets[] | select(.name | test(\"^mkwmp-server-.*\\\\.zip$\")) | .browser_download_url' | head -n 1)\nSERVER_ZIP_NAME=$(echo \"$RELEASE_JSON\" | jq -r '.assets[] | select(.name | test(\"^mkwmp-server-.*\\\\.zip$\")) | .name' | head -n 1)\nSHA_URL=$(echo \"$RELEASE_JSON\" | jq -r '.assets[] | select(.name == \"SHA256SUMS\") | .browser_download_url' | head -n 1)\n\nif [ -z \"$SERVER_ZIP_URL\" ] || [ \"$SERVER_ZIP_URL\" = \"null\" ]; then\n    echo \"Error: Could not find mkwmp-server-*.zip in release ${TAG_NAME}\" >&2\n    exit 1\nfi\n\necho \"Downloading ${SERVER_ZIP_NAME} (${TAG_NAME})...\"\ncurl -fsSL \"$SERVER_ZIP_URL\" -o \"$SERVER_ZIP_NAME\"\n\nif [ -n \"$SHA_URL\" ] && [ \"$SHA_URL\" != \"null\" ]; then\n    echo \"Verifying SHA256 checksum...\"\n    curl -fsSL \"$SHA_URL\" -o SHA256SUMS\n    grep \" ${SERVER_ZIP_NAME}$\" SHA256SUMS | sha256sum -c -\nfi\n\nrm -rf /tmp/mkwmp-extract\nunzip -q -o \"$SERVER_ZIP_NAME\" -d /tmp/mkwmp-extract\ncp -f /tmp/mkwmp-extract/server /mnt/server/server\nchmod +x /mnt/server/server\n\nfor f in LICENSE NOTICE.md README.txt; do\n    if [ -f \"/tmp/mkwmp-extract/${f}\" ]; then\n        cp -f \"/tmp/mkwmp-extract/${f}\" \"/mnt/server/${f}\"\n    fi\ndone\n\nrm -rf /tmp/mkwmp-extract \"/tmp/${SERVER_ZIP_NAME}\" /tmp/SHA256SUMS\necho \"MKWMP server ${TAG_NAME} installed successfully.\"\n",
+            "container": "ghcr.io/pterodactyl/installers:debian",
+            "entrypoint": "bash"
+        }
+    },
+    "variables": [
+        {
+            "name": "MKWMP Version",
+            "description": "The InfinityMP/mkwmp release tag to install (e.g. v1.9.1), or \"latest\" for the newest release.",
+            "env_variable": "MKWMP_VERSION",
+            "default_value": "latest",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:32",
+            "field_type": "text"
+        },
+        {
+            "name": "Public IPv4 Address",
+            "description": "The public IPv4 address players use to reach this server. Leave blank to fall back to the Pterodactyl allocation IP.",
+            "env_variable": "PUBLIC_IP",
+            "default_value": "",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "nullable|ipv4",
+            "field_type": "text"
+        },
+        {
+            "name": "Server Name",
+            "description": "Server name shown in the MKWMP launcher (up to 32 characters: letters, digits, spaces, _ . -).",
+            "env_variable": "SERVER_NAME",
+            "default_value": "mkwmp",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|string|max:32",
+            "field_type": "text"
+        },
+        {
+            "name": "Player Capacity",
+            "description": "Maximum number of players seated at once; additional players wait in queue.",
+            "env_variable": "CAPACITY",
+            "default_value": "50",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|min:1",
+            "field_type": "text"
+        },
+        {
+            "name": "TURN Relay Port",
+            "description": "UDP port used by the built-in TURN relay (default 3478).",
+            "env_variable": "TURN_PORT",
+            "default_value": "3478",
+            "user_viewable": true,
+            "user_editable": true,
+            "rules": "required|integer|between:1,65535",
+            "field_type": "text"
+        }
+    ]
+}
