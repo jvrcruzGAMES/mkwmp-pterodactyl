@@ -6,7 +6,7 @@
     },
     "exported_at": "2026-12-08T00:00:00+00:00",
     "name": "MKWMP Server",
-    "author": "https://github.com/InfinityMP/mkwmp",
+    "author": "69850408+jvrcruzGAMES@users.noreply.github.com",
     "description": "Dedicated server for MKWMP (Mario Kart World online multiplayer mod for mkw-recomp). Runs both the seat API and the game lobby in one process.",
     "features": null,
     "docker_images": {
